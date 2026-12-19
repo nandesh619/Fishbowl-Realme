@@ -14,12 +14,12 @@ References:
 
 - Stable Fishbowl service ID: `aria2`
 - Binary: `$PREFIX/bin/aria2c`
-- RPC listener: bind to loopback only (`127.0.0.1`), port `6800`, path `/jsonrpc`.
+- RPC listener: bind to loopback only (`127.0.0.1`), port `6800`. Fishbowl health checks use authenticated JSON-RPC at `/jsonrpc`; Radarr/Sonarr use their native XML-RPC client at `/rpc`.
 - Require a generated RPC secret token. Never expose unauthenticated RPC on LAN.
 - Enable BitTorrent and DHT as needed; set explicit download and session paths.
 - Use a single shared downloads root readable by Radarr and Sonarr. Preserve the existing Fishbowl media root and per-app category conventions.
 - AriaNg is optional UI; it is a static web frontend and must not be a service prerequisite. It must use the token and connect only to the local RPC endpoint.
-- Arr clients should be configured as Aria2, with host 127.0.0.1, port 6800, RPC path /jsonrpc, and the same secret token.
+- Arr clients should be configured as Aria2 (`Aria2Settings`), with host 127.0.0.1, port 6800, XML-RPC path `/rpc`, SSL disabled, the same secret token, and a per-app download directory. The verified Radarr/Sonarr settings fields are `host`, `port`, `rpcPath`, `useSsl`, `secretToken`, and `directory`.
 
 ## Runtime packaging gate
 
@@ -60,6 +60,10 @@ Transmission-specific paths in `MediaServiceManager.java` must be replaced as a 
 8. Jellyfin playback remains stable while a download is active.
 9. Idle/active RAM, CPU, storage I/O and battery impact are measured on the Realme Pad.
 
-## Branch status
+## Implementation status (2026-12-19)
 
-This design is committed on `feat/aria2-download-client`, branched from the earlier isolated qBittorrent investigation branch. No runtime binary, service implementation, APK, device install or existing user download data has been changed. The earlier `feat/qbittorrent-nox` branch is intentionally left intact as an audit trail.
+Committed on `feat/aria2-download-client`: authenticated localhost JSON-RPC health/shutdown client; private RPC token and persistent config/session generation; service registry, installed-binary detection, process start/stop, health checks and port recovery; native Arr download-client registration using the verified `Aria2Settings` contract (`/rpc`, token, per-app directory); localhost/token unit tests; and CI branch filtering.
+
+Still incomplete: the Fishbowl-compatible ARM64 `aria2c` executable and dependency closure have not been built or packaged. The service remains NOT_INSTALLED until `usr/bin/aria2c` exists. CI results are pending; no APK build or device test is claimed. Arr integration is not yet device-verified. Transmission data/config remains untouched and the existing Transmission service is preserved.
+
+The earlier `feat/qbittorrent-nox` branch remains intact as an audit trail.

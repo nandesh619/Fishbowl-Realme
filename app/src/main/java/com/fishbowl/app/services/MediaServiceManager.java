@@ -212,6 +212,10 @@ public class MediaServiceManager implements ServiceLifecycleContract, ServiceReg
 
     public boolean isServiceHealthy(ManagedService s) {
         if (s == null) return false;
+        if ("aria2".equalsIgnoreCase(s.getId())) {
+            try { return new Aria2RpcClient(Aria2RuntimeConfig.readToken(new File(s.getManifest().getConfigDir()))).isReady(); }
+            catch (Throwable ignored) { return false; }
+        }
         int port = s.getManifest().getDefaultPort();
         String endpoint = s.getManifest().getHealthCheckPath();
         if (endpoint == null || endpoint.trim().isEmpty()) {
@@ -524,6 +528,19 @@ public class MediaServiceManager implements ServiceLifecycleContract, ServiceReg
                 24
         );
         services.put(transmission.getId(), new ManagedService(transmission));
+
+        // Native aria2 download client (optional until the matching ARM64 package is installed).
+        ServiceManifest aria2 = new ServiceManifest(
+                "aria2", "aria2", "Downloads", "1.37.0",
+                "Headless download manager with authenticated local JSON-RPC.",
+                6800, "/jsonrpc", "/",
+                new File(prefix, "bin").getAbsolutePath(),
+                new File(prefix, "bin/aria2c").getAbsolutePath(),
+                new File(home, ".config/aria2").getAbsolutePath(),
+                new File(home, ".config/aria2").getAbsolutePath(),
+                new File(home, ".config/aria2").getAbsolutePath(),
+                "Native ARM64 Bionic", false, 15, 24);
+        services.put(aria2.getId(), new ManagedService(aria2));
 
         // 6. Requests: Seerr (Jellyseerr / Overseerr)
         ServiceManifest seerr = new ServiceManifest(
@@ -1169,6 +1186,12 @@ public class MediaServiceManager implements ServiceLifecycleContract, ServiceReg
                             "--port=" + port,
                             "--host=127.0.0.1"
                     );
+                } else if ("aria2".equalsIgnoreCase(id)) {
+                    File aria2Config = Aria2RuntimeConfig.ensure(configDir, MediaStorageManager.getInstance(appContext).getDownloadsDir());
+                    if (!targetDllOrBin.exists()) throw new IllegalStateException("aria2c binary is not installed");
+                    targetDllOrBin.setExecutable(true, false);
+                    try { android.system.Os.chmod(targetDllOrBin.getAbsolutePath(), 0755); } catch (Throwable ignored) {}
+                    pb = new ProcessBuilder(targetDllOrBin.getAbsolutePath(), "--conf-path=" + aria2Config.getAbsolutePath());
                 } else if ("transmission".equalsIgnoreCase(id)) {
                     // Native BitTorrent daemon (Transmission)
                     sanitizeTransmissionConfig(configDir);
@@ -1530,7 +1553,12 @@ public class MediaServiceManager implements ServiceLifecycleContract, ServiceReg
             serviceExecutor.execute(() -> {
                 Process p = activeProcesses.remove(id);
                 if (p != null) {
-                    if ("transmission".equalsIgnoreCase(id)) {
+                    if ("aria2".equalsIgnoreCase(id)) {
+                        try { new Aria2RpcClient(Aria2RuntimeConfig.readToken(new File(ms.getManifest().getConfigDir()))).shutdown(); }
+                        catch (Throwable t) { ms.appendLog("aria2 shutdown RPC failed; terminating process: " + t.getMessage()); }
+                        try { if (!p.waitFor(2500, java.util.concurrent.TimeUnit.MILLISECONDS)) p.destroyForcibly(); }
+                        catch (Throwable ignored) { p.destroyForcibly(); }
+                    } else if ("transmission".equalsIgnoreCase(id)) {
                         stopTransmissionGracefully(p, ms);
                     } else {
                         p.destroy();
@@ -2152,6 +2180,8 @@ public class MediaServiceManager implements ServiceLifecycleContract, ServiceReg
             } else if ("bazarr".equalsIgnoreCase(serviceId)) {
                 killProcessByPattern("bazarr");
                 killProcessByPattern("main.py");
+            } else if ("aria2".equalsIgnoreCase(serviceId)) {
+                killProcessByPattern("aria2c");
             } else if ("transmission".equalsIgnoreCase(serviceId)) {
                 killProcessByPattern("transmission-daemon");
             } else if ("seerr".equalsIgnoreCase(serviceId)) {
@@ -2188,8 +2218,8 @@ public class MediaServiceManager implements ServiceLifecycleContract, ServiceReg
 
     public int reclaimAllZombiePorts() {
         int reclaimedCount = 0;
-        int[] ports = {8096, 7878, 8989, 9696, 9117, 9091, 5055, 6767, 8686};
-        String[] ids = {"jellyfin", "radarr", "sonarr", "prowlarr", "jackett", "transmission", "seerr", "bazarr", "lidarr"};
+        int[] ports = {8096, 7878, 8989, 9696, 9117, 9091, 6800, 5055, 6767, 8686};
+        String[] ids = {"jellyfin", "radarr", "sonarr", "prowlarr", "jackett", "transmission", "aria2", "seerr", "bazarr", "lidarr"};
         for (int i = 0; i < ports.length; i++) {
             int port = ports[i];
             String id = ids[i];

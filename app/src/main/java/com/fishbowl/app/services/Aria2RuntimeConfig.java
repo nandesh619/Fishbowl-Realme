@@ -68,7 +68,8 @@ public final class Aria2RuntimeConfig {
             return new String(out.toByteArray(), StandardCharsets.UTF_8);
         }
     }
-\n    private static void writePrivate(File file, String value) throws Exception {
+
+    private static void writePrivate(File file, String value) throws Exception {
         try (FileOutputStream out = new FileOutputStream(file)) {
             out.write(value.getBytes(StandardCharsets.UTF_8));
             out.getFD().sync();

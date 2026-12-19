@@ -358,7 +358,7 @@ public final class StorageDriveHelper {
         try {
             List<UriPermission> perms = context.getContentResolver().getPersistedUriPermissions();
             for (UriPermission perm : perms) {
-                if (!perm.isReadPermission()) continue;
+                if (!perm.isReadPermission() || !perm.isWritePermission()) continue;
                 Uri uri = perm.getUri();
                 if ("com.android.externalstorage.documents".equals(uri.getAuthority())) {
                     String docId = DocumentsContract.getTreeDocumentId(uri);

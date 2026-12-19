@@ -37,20 +37,36 @@ jobs:
           git clone https://github.com/termux/termux-packages.git termux-packages
           git -C termux-packages checkout bb71603df2f71112cd3b1cecbd63ffd59d3ca235
 
-      - name: Configure build paths for Fishbowl
+      - name: Configure Fishbowl paths and resilient GNU source mirror
         working-directory: termux-packages
         run: |
+          set -euo pipefail
           python3 - <<'PY'
           from pathlib import Path
-          p = Path("scripts/properties.sh")
-          s = p.read_text()
+
+          properties = Path("scripts/properties.sh")
+          text = properties.read_text()
           old = 'TERMUX_APP__PACKAGE_NAME="com.termux"'
           new = 'TERMUX_APP__PACKAGE_NAME="com.fishbowl.app"'
-          if s.count(old) != 1:
+          if text.count(old) != 1:
               raise SystemExit("Could not uniquely locate Termux package-name default")
-          p.write_text(s.replace(old, new, 1))
+          properties.write_text(text.replace(old, new, 1))
+
+          # mirrors.kernel.org timed out repeatedly in the last CI run.
+          # Use GNU's canonical FTP mirror for the exact same pinned release.
+          recipe = Path("packages/libiconv/build.sh")
+          text = recipe.read_text()
+          old_url = 'https://mirrors.kernel.org/gnu/libiconv/libiconv-$TERMUX_PKG_VERSION.tar.gz'
+          new_url = 'https://ftp.gnu.org/gnu/libiconv/libiconv-$TERMUX_PKG_VERSION.tar.gz'
+          if text.count(old_url) != 1:
+              raise SystemExit("Unexpected libiconv source URL; refusing an unsafe patch")
+          if 'TERMUX_PKG_SHA256=9a06844846d664d7122161700c10a64480d7c7bcead3091925a785b38c91edab' not in text:
+              raise SystemExit("Pinned libiconv SHA-256 not found; refusing an unverified source change")
+          recipe.write_text(text.replace(old_url, new_url, 1))
+          print("Configured Fishbowl package identity and GNU FTP libiconv mirror (checksum unchanged).")
           PY
           grep -n 'TERMUX_APP__PACKAGE_NAME=' scripts/properties.sh
+          grep -n 'TERMUX_PKG_SRCURL\|TERMUX_PKG_SHA256' packages/libiconv/build.sh
 
       - name: Build aria2 and its complete dependency closure
         working-directory: termux-packages

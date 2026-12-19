@@ -1556,8 +1556,7 @@ public class MediaServiceManager implements ServiceLifecycleContract, ServiceReg
                     if ("aria2".equalsIgnoreCase(id)) {
                         try { new Aria2RpcClient(Aria2RuntimeConfig.readToken(new File(ms.getManifest().getConfigDir()))).shutdown(); }
                         catch (Throwable t) { ms.appendLog("aria2 shutdown RPC failed; terminating process: " + t.getMessage()); }
-                        try { if (!p.waitFor(2500, java.util.concurrent.TimeUnit.MILLISECONDS)) p.destroyForcibly(); }
-                        catch (Throwable ignored) { p.destroyForcibly(); }
+                        try {\n                            for (int i = 0; i < 25 && p.isAlive(); i++) Thread.sleep(100);\n                            if (p.isAlive()) p.destroyForcibly();\n                        } catch (Throwable ignored) { p.destroyForcibly(); }
                     } else if ("transmission".equalsIgnoreCase(id)) {
                         stopTransmissionGracefully(p, ms);
                     } else {

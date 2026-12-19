@@ -124,9 +124,9 @@ public final class JellyfinWebActivity extends AppCompatActivity implements Jell
             settings.setMediaPlaybackRequiresUserGesture(false);
         }
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            settings.setOffscreenPreRaster(true);
-        }
+        // Keep off-screen rasterization disabled: it retains additional WebView
+        // rendering resources while the embedded server is already memory-intensive.
+        // The WebView can render normally when brought back to the foreground.
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
             settings.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);

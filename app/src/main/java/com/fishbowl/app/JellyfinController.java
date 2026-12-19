@@ -109,6 +109,7 @@ public class JellyfinController {
     private final CopyOnWriteArraySet<Listener> listeners = new CopyOnWriteArraySet<>();
     private final CopyOnWriteArraySet<LogListener> logListeners = new CopyOnWriteArraySet<>();
     private final List<String> liveLines = new ArrayList<>();
+    private int liveLogChars = 0;
     private static final int MAX_PRESERVED_ERRORS = 500;
     private final List<String> preservedErrorLogs = new ArrayList<>();
     private final SimpleDateFormat sdf =
@@ -419,6 +420,7 @@ public class JellyfinController {
      */
     public synchronized void clearDisplayedLogs() {
         liveLines.clear();
+        liveLogChars = 0;
         preservedErrorLogs.clear();
         truncateDiskLogs();
         notifyListeners();
@@ -1416,8 +1418,13 @@ public class JellyfinController {
             }
         }
 
-        // Live log buffer (infinite accumulation, fully synchronized)
+        // Keep the in-memory UI buffer bounded; the full Jellyfin logs remain on disk.
         liveLines.add(entry);
+        liveLogChars += entry.length() + 1;
+        while (liveLogChars > MAX_LOG_CHARS && liveLines.size() > 1) {
+            String removed = liveLines.remove(0);
+            liveLogChars -= removed.length() + 1;
+        }
 
         notifyLogListeners();
     }

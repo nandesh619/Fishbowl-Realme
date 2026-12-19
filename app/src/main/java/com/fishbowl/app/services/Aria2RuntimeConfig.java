@@ -19,7 +19,7 @@ public final class Aria2RuntimeConfig {
         File tokenFile = new File(configDir, "rpc-token");
         String token;
         if (tokenFile.isFile() && tokenFile.length() >= 32) {
-            token = new String(java.nio.file.Files.readAllBytes(tokenFile.toPath()), StandardCharsets.UTF_8).trim();
+            token = readText(tokenFile).trim();
         } else {
             byte[] random = new byte[32];
             new SecureRandom().nextBytes(random);
@@ -45,7 +45,7 @@ public final class Aria2RuntimeConfig {
                 "max-concurrent-downloads=2\n" +
                 "file-allocation=none\n" +
                 "console-log-level=warn\n";
-        if (!config.isFile() || !body.equals(new String(java.nio.file.Files.readAllBytes(config.toPath()), StandardCharsets.UTF_8))) {
+        if (!config.isFile() || !body.equals(readText(config))) {
             writePrivate(config, body);
         }
         return config;
@@ -54,12 +54,12 @@ public final class Aria2RuntimeConfig {
     public static String readToken(File configDir) throws Exception {
         File f = new File(configDir, "rpc-token");
         if (!f.isFile()) throw new IllegalStateException("aria2 RPC token is missing");
-        String token = new String(java.nio.file.Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8).trim();
+        String token = readText(f).trim();
         if (token.length() < 32) throw new IllegalStateException("aria2 RPC token is invalid");
         return token;
     }
 
-    private static void writePrivate(File file, String value) throws Exception {
+    private static String readText(File file) throws Exception {\n        try (java.io.FileInputStream in = new java.io.FileInputStream(file); java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream()) {\n            byte[] buffer = new byte[1024]; int count; while ((count = in.read(buffer)) != -1) out.write(buffer, 0, count);\n            return new String(out.toByteArray(), StandardCharsets.UTF_8);\n        }\n    }\n\n    private static void writePrivate(File file, String value) throws Exception {
         try (FileOutputStream out = new FileOutputStream(file)) {
             out.write(value.getBytes(StandardCharsets.UTF_8));
             out.getFD().sync();

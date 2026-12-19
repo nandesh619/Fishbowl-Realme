@@ -59,7 +59,16 @@ public final class Aria2RuntimeConfig {
         return token;
     }
 
-    private static String readText(File file) throws Exception {\n        try (java.io.FileInputStream in = new java.io.FileInputStream(file); java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream()) {\n            byte[] buffer = new byte[1024]; int count; while ((count = in.read(buffer)) != -1) out.write(buffer, 0, count);\n            return new String(out.toByteArray(), StandardCharsets.UTF_8);\n        }\n    }\n\n    private static void writePrivate(File file, String value) throws Exception {
+    private static String readText(File file) throws Exception {
+        try (java.io.FileInputStream in = new java.io.FileInputStream(file);
+             java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream()) {
+            byte[] buffer = new byte[1024];
+            int count;
+            while ((count = in.read(buffer)) != -1) out.write(buffer, 0, count);
+            return new String(out.toByteArray(), StandardCharsets.UTF_8);
+        }
+    }
+\n    private static void writePrivate(File file, String value) throws Exception {
         try (FileOutputStream out = new FileOutputStream(file)) {
             out.write(value.getBytes(StandardCharsets.UTF_8));
             out.getFD().sync();

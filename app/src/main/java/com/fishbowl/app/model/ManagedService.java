@@ -44,6 +44,10 @@ public class ManagedService {
         if ("jellyfin".equalsIgnoreCase(manifest.getId()) || "flaresolverr".equalsIgnoreCase(manifest.getId())) {
             return true;
         }
+        if ("aria2".equalsIgnoreCase(manifest.getId())) {
+            File f = new File(TermuxConstants.TERMUX_PREFIX_DIR, "bin/aria2c");
+            return f.exists() && f.canExecute();
+        }
         if ("transmission".equalsIgnoreCase(manifest.getId())) {
             File f = new File(TermuxConstants.TERMUX_PREFIX_DIR, "bin/transmission-daemon");
             return f.exists();

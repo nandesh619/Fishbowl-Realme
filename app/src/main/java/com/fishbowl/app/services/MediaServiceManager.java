@@ -212,6 +212,10 @@ public class MediaServiceManager implements ServiceLifecycleContract, ServiceReg
 
     public boolean isServiceHealthy(ManagedService s) {
         if (s == null) return false;
+        if ("aria2".equalsIgnoreCase(s.getId())) {
+            try { return new Aria2RpcClient(Aria2RuntimeConfig.readToken(new File(s.getManifest().getConfigDir()))).isReady(); }
+            catch (Throwable ignored) { return false; }
+        }
         int port = s.getManifest().getDefaultPort();
         String endpoint = s.getManifest().getHealthCheckPath();
         if (endpoint == null || endpoint.trim().isEmpty()) {
@@ -253,7 +257,7 @@ public class MediaServiceManager implements ServiceLifecycleContract, ServiceReg
         Log.i(TAG, "[LMKRecovery] Scheduling staggered background cold-start for persisted services: " + active);
         serviceExecutor.execute(() -> {
             try {
-                String[] startOrder = {"transmission", "prowlarr", "jackett", "radarr", "sonarr", "lidarr", "seerr", "bazarr"};
+                String[] startOrder = {"aria2", "transmission", "prowlarr", "jackett", "radarr", "sonarr", "lidarr", "seerr", "bazarr"};
                 for (String sid : startOrder) {
                     if (!active.contains(sid)) continue;
                     try {
@@ -524,6 +528,19 @@ public class MediaServiceManager implements ServiceLifecycleContract, ServiceReg
                 24
         );
         services.put(transmission.getId(), new ManagedService(transmission));
+
+        // Native aria2 download client (optional until the matching ARM64 package is installed).
+        ServiceManifest aria2 = new ServiceManifest(
+                "aria2", "aria2", "Downloads", "1.37.0",
+                "Headless download manager with authenticated local JSON-RPC.",
+                6800, "/jsonrpc", "/",
+                new File(prefix, "bin").getAbsolutePath(),
+                new File(prefix, "bin/aria2c").getAbsolutePath(),
+                new File(home, ".config/aria2").getAbsolutePath(),
+                new File(home, ".config/aria2").getAbsolutePath(),
+                new File(home, ".config/aria2").getAbsolutePath(),
+                "Native ARM64 Bionic", false, 15, 24);
+        services.put(aria2.getId(), new ManagedService(aria2));
 
         // 6. Requests: Seerr (Jellyseerr / Overseerr)
         ServiceManifest seerr = new ServiceManifest(
@@ -1169,6 +1186,12 @@ public class MediaServiceManager implements ServiceLifecycleContract, ServiceReg
                             "--port=" + port,
                             "--host=127.0.0.1"
                     );
+                } else if ("aria2".equalsIgnoreCase(id)) {
+                    File aria2Config = Aria2RuntimeConfig.ensure(configDir, MediaStorageManager.getInstance(appContext).getDownloadsDir());
+                    if (!targetDllOrBin.exists()) throw new IllegalStateException("aria2c binary is not installed");
+                    targetDllOrBin.setExecutable(true, false);
+                    try { android.system.Os.chmod(targetDllOrBin.getAbsolutePath(), 0755); } catch (Throwable ignored) {}
+                    pb = new ProcessBuilder(targetDllOrBin.getAbsolutePath(), "--conf-path=" + aria2Config.getAbsolutePath());
                 } else if ("transmission".equalsIgnoreCase(id)) {
                     // Native BitTorrent daemon (Transmission)
                     sanitizeTransmissionConfig(configDir);
@@ -1530,7 +1553,14 @@ public class MediaServiceManager implements ServiceLifecycleContract, ServiceReg
             serviceExecutor.execute(() -> {
                 Process p = activeProcesses.remove(id);
                 if (p != null) {
-                    if ("transmission".equalsIgnoreCase(id)) {
+                    if ("aria2".equalsIgnoreCase(id)) {
+                        try { new Aria2RpcClient(Aria2RuntimeConfig.readToken(new File(ms.getManifest().getConfigDir()))).shutdown(); }
+                        catch (Throwable t) { ms.appendLog("aria2 shutdown RPC failed; terminating process: " + t.getMessage()); }
+                        try {
+                            for (int i = 0; i < 25 && p.isAlive(); i++) Thread.sleep(100);
+                            if (p.isAlive()) p.destroyForcibly();
+                        } catch (Throwable ignored) { p.destroyForcibly(); }
+                    } else if ("transmission".equalsIgnoreCase(id)) {
                         stopTransmissionGracefully(p, ms);
                     } else {
                         p.destroy();
@@ -2152,6 +2182,8 @@ public class MediaServiceManager implements ServiceLifecycleContract, ServiceReg
             } else if ("bazarr".equalsIgnoreCase(serviceId)) {
                 killProcessByPattern("bazarr");
                 killProcessByPattern("main.py");
+            } else if ("aria2".equalsIgnoreCase(serviceId)) {
+                killProcessByPattern("aria2c");
             } else if ("transmission".equalsIgnoreCase(serviceId)) {
                 killProcessByPattern("transmission-daemon");
             } else if ("seerr".equalsIgnoreCase(serviceId)) {
@@ -2188,8 +2220,8 @@ public class MediaServiceManager implements ServiceLifecycleContract, ServiceReg
 
     public int reclaimAllZombiePorts() {
         int reclaimedCount = 0;
-        int[] ports = {8096, 7878, 8989, 9696, 9117, 9091, 5055, 6767, 8686};
-        String[] ids = {"jellyfin", "radarr", "sonarr", "prowlarr", "jackett", "transmission", "seerr", "bazarr", "lidarr"};
+        int[] ports = {8096, 7878, 8989, 9696, 9117, 9091, 6800, 5055, 6767, 8686};
+        String[] ids = {"jellyfin", "radarr", "sonarr", "prowlarr", "jackett", "transmission", "aria2", "seerr", "bazarr", "lidarr"};
         for (int i = 0; i < ports.length; i++) {
             int port = ports[i];
             String id = ids[i];
@@ -3266,12 +3298,12 @@ public class MediaServiceManager implements ServiceLifecycleContract, ServiceReg
     /**
      * Starts all installed services in dependency order:
      * 1. Jellyfin (via JellyfinController) 2. Prowlarr 3. Radarr 4. Sonarr
-     * 5. Transmission 6. Seerr
+     * 5. aria2 / Transmission 6. Seerr
      */
     public void startAllServices() {
         serviceExecutor.execute(() -> {
             ensureForegroundServiceActive();
-            String[] startOrder = {"jellyfin", "transmission", "prowlarr", "jackett", "radarr", "sonarr", "lidarr", "seerr", "bazarr"};
+            String[] startOrder = {"jellyfin", "aria2", "transmission", "prowlarr", "jackett", "radarr", "sonarr", "lidarr", "seerr", "bazarr"};
             for (String id : startOrder) {
                 ManagedService svc = services.get(id);
                 if (svc != null && svc.isEnabled() && !svc.isBlocked() && svc.isInstalled() && !svc.isRunning()) {
@@ -3298,6 +3330,8 @@ public class MediaServiceManager implements ServiceLifecycleContract, ServiceReg
         clearPersistedActiveServices();
         serviceExecutor.execute(() -> {
             // Stop Transmission first to guarantee clean RPC session-close and resume save
+            ManagedService a2 = services.get("aria2");
+            if (a2 != null) { stopService("aria2"); try { Thread.sleep(500); } catch (InterruptedException ignored) {} }
             ManagedService tr = services.get("transmission");
             if (tr != null) {
                 stopService("transmission");
@@ -3321,7 +3355,7 @@ public class MediaServiceManager implements ServiceLifecycleContract, ServiceReg
     public void startCompanionServices() {
         serviceExecutor.execute(() -> {
             ensureForegroundServiceActive();
-            String[] startOrder = {"transmission", "prowlarr", "jackett", "radarr", "sonarr", "lidarr", "seerr", "bazarr"};
+            String[] startOrder = {"aria2", "transmission", "prowlarr", "jackett", "radarr", "sonarr", "lidarr", "seerr", "bazarr"};
             for (String id : startOrder) {
                 ManagedService svc = services.get(id);
                 if (svc != null && svc.isEnabled() && !svc.isBlocked() && svc.isInstalled() && !svc.isRunning()) {
@@ -3343,7 +3377,7 @@ public class MediaServiceManager implements ServiceLifecycleContract, ServiceReg
      * Strictly does NOT stop Jellyfin core server.
      */
     public void stopCompanionServices() {
-        for (String cid : new String[]{"transmission", "prowlarr", "jackett", "radarr", "sonarr", "lidarr", "seerr", "bazarr"}) {
+        for (String cid : new String[]{"aria2", "transmission", "prowlarr", "jackett", "radarr", "sonarr", "lidarr", "seerr", "bazarr"}) {
             recordServiceActive(cid, false);
         }
         serviceExecutor.execute(() -> {
@@ -3384,7 +3418,7 @@ public class MediaServiceManager implements ServiceLifecycleContract, ServiceReg
             }
 
             // 2. Selectively restore only companion services present in targetIds
-            String[] companionOrder = {"transmission", "prowlarr", "jackett", "radarr", "sonarr", "lidarr", "seerr", "bazarr"};
+            String[] companionOrder = {"aria2", "transmission", "prowlarr", "jackett", "radarr", "sonarr", "lidarr", "seerr", "bazarr"};
             for (String id : companionOrder) {
                 if (!targetIds.contains(id)) continue;
                 ManagedService svc = services.get(id);
@@ -3453,6 +3487,8 @@ public class MediaServiceManager implements ServiceLifecycleContract, ServiceReg
                     ok = wireSonarr(log);
                 } else if ("prowlarr".equalsIgnoreCase(serviceId)) {
                     ok = wireProwlarr(log);
+                } else if ("aria2".equalsIgnoreCase(serviceId)) {
+                    ok = wireAria2(log);
                 } else if ("transmission".equalsIgnoreCase(serviceId)) {
                     ok = wireTransmission(log);
                 } else if ("lidarr".equalsIgnoreCase(serviceId)) {
@@ -3502,6 +3538,8 @@ public class MediaServiceManager implements ServiceLifecycleContract, ServiceReg
 
         // 3. Configure Media Management (Atomic move / Hardlinks)
         configureMediaManagement(7878, radarrKey, MediaStorageManager.getInstance(appContext).isHardlinkSupported());
+
+        if (isPortOccupied(6800)) ensureAria2Client(7878, radarrKey, "radarr", log);
 
         // 4. Link Transmission if running
         if (isPortOccupied(9091)) {
@@ -3575,6 +3613,8 @@ public class MediaServiceManager implements ServiceLifecycleContract, ServiceReg
 
         // 3. Configure Media Management
         configureMediaManagement(8989, sonarrKey, MediaStorageManager.getInstance(appContext).isHardlinkSupported());
+
+        if (isPortOccupied(6800)) ensureAria2Client(8989, sonarrKey, "sonarr", log);
 
         // 4. Link Transmission if running
         if (isPortOccupied(9091)) {
@@ -4257,6 +4297,8 @@ public class MediaServiceManager implements ServiceLifecycleContract, ServiceReg
         // 3. Configure Media Management (skip free space check for Android FUSE)
         configureMediaManagement(8686, lidarrKey, MediaStorageManager.getInstance(appContext).isHardlinkSupported());
 
+        if (isPortOccupied(6800)) ensureAria2Client(8686, lidarrKey, "lidarr", log);
+
         // 4. Link Transmission if running
         if (isPortOccupied(9091)) {
             ensureTransmissionClient(8686, lidarrKey, "lidarr", log);
@@ -4357,6 +4399,67 @@ public class MediaServiceManager implements ServiceLifecycleContract, ServiceReg
         // Trigger sync command to push indexers to Radarr, Sonarr, and Lidarr
         postJson("http://127.0.0.1:9696/api/v1/command?apiKey=" + prowlarrKey, "{\"name\":\"ApplicationIndexerSync\"}");
         log.append("[OK] ApplicationIndexerSync triggered\n");
+        return true;
+    }
+
+    private String buildAria2ClientJson(String forService) {
+        File dir = "radarr".equalsIgnoreCase(forService)
+                ? MediaStorageManager.getInstance(appContext).getRadarrDownloadsDir()
+                : ("lidarr".equalsIgnoreCase(forService) ? new File(MediaStorageManager.getInstance(appContext).getDownloadsDir(), "lidarr")
+                : MediaStorageManager.getInstance(appContext).getSonarrDownloadsDir());
+        if (!dir.exists()) dir.mkdirs();
+        try {
+            String token = Aria2RuntimeConfig.readToken(new File(TermuxConstants.TERMUX_HOME_DIR, ".config/aria2"));
+            JSONObject client = new JSONObject();
+            client.put("enable", true); client.put("protocol", "torrent"); client.put("priority", 1);
+            client.put("removeCompletedDownloads", true); client.put("removeFailedDownloads", true);
+            client.put("name", "aria2"); client.put("implementation", "Aria2"); client.put("configContract", "Aria2Settings");
+            JSONArray fields = new JSONArray();
+            fields.put(new JSONObject().put("name", "host").put("value", "127.0.0.1"));
+            fields.put(new JSONObject().put("name", "port").put("value", 6800));
+            fields.put(new JSONObject().put("name", "rpcPath").put("value", "/rpc"));
+            fields.put(new JSONObject().put("name", "useSsl").put("value", false));
+            fields.put(new JSONObject().put("name", "secretToken").put("value", token));
+            fields.put(new JSONObject().put("name", "directory").put("value", dir.getAbsolutePath()));
+            client.put("fields", fields); client.put("tags", new JSONArray());
+            return client.toString();
+        } catch (Throwable t) { Log.w(TAG, "Cannot build aria2 client config: " + t.getMessage()); return null; }
+    }
+
+    private void ensureAria2Client(int port, String apiKey, String forService, StringBuilder log) {
+        try {
+            String prefix = getApiPrefix(port);
+            String url = "http://127.0.0.1:" + port + prefix + "/downloadclient?apiKey=" + apiKey;
+            String response = httpGet(url);
+            int existingId = -1;
+            if (response != null && response.trim().startsWith("[")) {
+                JSONArray clients = new JSONArray(response);
+                for (int i = 0; i < clients.length(); i++) {
+                    JSONObject item = clients.optJSONObject(i);
+                    if (item != null && "aria2".equalsIgnoreCase(item.optString("name"))) { existingId = item.optInt("id", -1); break; }
+                }
+            }
+            String body = buildAria2ClientJson(forService);
+            if (body == null) return;
+            if (existingId > 0) {
+                if (log != null) log.append("[OK] aria2 already configured in ").append(forService).append("; preserving existing settings.").append("\n");
+            } else if (postJson(url, body) && log != null) {
+                log.append("[OK] aria2 linked into ").append(forService).append("\n");
+            }
+        } catch (Throwable t) { Log.w(TAG, "ensureAria2Client failed: " + t.getMessage()); }
+    }
+
+    public boolean wireAria2(StringBuilder log) {
+        if (!isPortOccupied(6800)) { log.append("[SKIP] aria2 RPC is offline\n"); return false; }
+        try {
+            if (!new Aria2RpcClient(Aria2RuntimeConfig.readToken(new File(TermuxConstants.TERMUX_HOME_DIR, ".config/aria2"))).isReady()) {
+                log.append("[FAIL] aria2 RPC authentication/health check failed\n"); return false;
+            }
+        } catch (Throwable t) { log.append("[FAIL] aria2 RPC token unavailable\n"); return false; }
+        for (Object[] target : new Object[][]{{7878, "radarr"}, {8989, "sonarr"}, {8686, "lidarr"}}) {
+            int port = (Integer) target[0]; String app = (String) target[1];
+            if (isPortOccupied(port)) { String key = getServiceApiKey(app); if (key != null) ensureAria2Client(port, key, app, log); }
+        }
         return true;
     }
 
@@ -5136,6 +5239,9 @@ public class MediaServiceManager implements ServiceLifecycleContract, ServiceReg
                 sm.initializeOnLaunch(appContext);
 
                 List<String> wiredServices = new java.util.ArrayList<>();
+
+                ManagedService aria2 = getService("aria2");
+                if (aria2 != null && aria2.isInstalled() && isPortOccupied(6800)) { wireAria2(log); wiredServices.add("aria2"); }
 
                 ManagedService transmission = getService("transmission");
                 if (transmission != null && transmission.isInstalled() && isPortOccupied(9091)) {

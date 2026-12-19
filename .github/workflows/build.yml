@@ -2,7 +2,7 @@ name: Build Bot
 
 on:
   push:
-    branches: [ main, develop, realme-pad, 'release/**' ]
+    branches: [ main, develop, realme-pad, 'release/**', 'feat/aria2-download-client' ]
   pull_request:
     branches: [ main, develop, realme-pad, 'release/**' ]
   workflow_dispatch:

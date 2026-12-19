@@ -1,0 +1,175 @@
+name: Build Fishbowl aria2 ARM64
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ['feat/aria2-download-client']
+    paths:
+      - '.github/workflows/aria2-android-arm64.yml'
+      - 'scripts/build-aria2-fishbowl.sh'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fishbowl-aria2-arm64-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build Android/Bionic ARM64 package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - name: Checkout Fishbowl
+        uses: actions/checkout@v4
+
+      - name: Verify runner Docker and install packaging tools
+        run: |
+          set -euo pipefail
+          docker --version
+          docker info
+          sudo apt-get update
+          sudo apt-get install -y git dpkg-dev binutils python3
+
+      - name: Checkout pinned Termux package build system
+        run: |
+          git clone https://github.com/termux/termux-packages.git termux-packages
+          git -C termux-packages checkout bb71603df2f71112cd3b1cecbd63ffd59d3ca235
+
+      - name: Configure Fishbowl paths and resilient GNU source mirror
+        working-directory: termux-packages
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+
+          properties = Path("scripts/properties.sh")
+          text = properties.read_text()
+          old = 'TERMUX_APP__PACKAGE_NAME="com.termux"'
+          new = 'TERMUX_APP__PACKAGE_NAME="com.fishbowl.app"'
+          if text.count(old) != 1:
+              raise SystemExit("Could not uniquely locate Termux package-name default")
+          properties.write_text(text.replace(old, new, 1))
+
+          # mirrors.kernel.org timed out repeatedly in the last CI run.
+          # Use GNU's canonical FTP mirror for the exact same pinned release.
+          recipe = Path("packages/libiconv/build.sh")
+          text = recipe.read_text()
+          old_url = 'https://mirrors.kernel.org/gnu/libiconv/libiconv-$TERMUX_PKG_VERSION.tar.gz'
+          new_url = 'https://ftp.gnu.org/gnu/libiconv/libiconv-$TERMUX_PKG_VERSION.tar.gz'
+          if text.count(old_url) != 1:
+              raise SystemExit("Unexpected libiconv source URL; refusing an unsafe patch")
+          if 'TERMUX_PKG_SHA256=9a06844846d664d7122161700c10a64480d7c7bcead3091925a785b38c91edab' not in text:
+              raise SystemExit("Pinned libiconv SHA-256 not found; refusing an unverified source change")
+          recipe.write_text(text.replace(old_url, new_url, 1))
+          print("Configured Fishbowl package identity and GNU FTP libiconv mirror (checksum unchanged).")
+          PY
+          grep -n 'TERMUX_APP__PACKAGE_NAME=' scripts/properties.sh
+          grep -n 'TERMUX_PKG_SRCURL\|TERMUX_PKG_SHA256' packages/libiconv/build.sh
+
+      - name: Build aria2 and its complete dependency closure
+        working-directory: termux-packages
+        env:
+          TERMUX_ARCH: aarch64
+        run: |
+          set -euo pipefail
+          ./scripts/run-docker.sh ./build-package.sh -f aria2
+          echo "Package output inventory:"
+          find output -maxdepth 2 -type f -printf '%p (%s bytes)\n' | sort
+
+      - name: Extract packages and audit ARM64 runtime
+        run: |
+          set -euo pipefail
+          mkdir -p staging
+          shopt -s nullglob
+          packages=(termux-packages/output/*.deb)
+          if [ ${#packages[@]} -eq 0 ]; then
+            echo "No Debian packages were produced in Termux build output/" >&2
+            find termux-packages -maxdepth 4 -type f \( -name '*.deb' -o -name '*.pkg.tar.*' \) -print
+            exit 1
+          fi
+          printf 'Extracting %s package(s):\n' "${#packages[@]}"
+          printf ' - %s\n' "${packages[@]}"
+          for package in "${packages[@]}"; do
+            dpkg-deb -x "$package" staging
+          done
+          PREFIX="$PWD/staging/data/data/com.fishbowl.app/files/usr"
+          test -x "$PREFIX/bin/aria2c"
+          readelf -h "$PREFIX/bin/aria2c" | tee /tmp/aria2-elf-header.txt
+          grep -q 'AArch64' /tmp/aria2-elf-header.txt
+
+          # Check every ELF file shipped under this prefix, not just aria2c.
+          # Android platform libraries are intentionally supplied by the OS.
+          python3 - "$PREFIX" <<'PY'
+          import pathlib, re, subprocess, sys
+          prefix = pathlib.Path(sys.argv[1])
+          libdir = prefix / "lib"
+          system = {
+              "libc.so", "libm.so", "libdl.so", "liblog.so", "libandroid.so",
+              "libz.so", "libEGL.so", "libGLESv2.so", "libOpenSLES.so",
+              "libjnigraphics.so", "libmediandk.so", "libcamera2ndk.so",
+              "libaaudio.so", "libvulkan.so", "libsync.so", "libnativewindow.so",
+              "libc++_shared.so",
+          }
+          elf_files = []
+          for p in prefix.rglob("*"):
+              if not p.is_file():
+                  continue
+              try:
+                  with p.open("rb") as f:
+                      if f.read(4) == bytes([0x7f, 0x45, 0x4c, 0x46]):
+                          elf_files.append(p)
+              except OSError:
+                  pass
+          if not elf_files:
+              raise SystemExit("No ELF files found in staged Fishbowl prefix")
+          errors = []
+          for elf in elf_files:
+              hdr = subprocess.run(["readelf", "-h", str(elf)], text=True, capture_output=True, check=True).stdout
+              if "AArch64" not in hdr:
+                  errors.append(f"{elf}: not AArch64")
+              dyn = subprocess.run(["readelf", "-d", str(elf)], text=True, capture_output=True, check=True).stdout
+              if "/data/data/com.termux" in dyn:
+                  errors.append(f"{elf}: Termux RUNPATH/RPATH leaked")
+              needed = re.findall(r"Shared library: \[(.*?)\]", dyn)
+              for soname in needed:
+                  if soname in system:
+                      continue
+                  candidates = [libdir / soname, prefix / "lib" / soname]
+                  if not any(p.exists() for p in candidates):
+                      errors.append(f"{elf}: unresolved NEEDED {soname}")
+          print(f"Audited {len(elf_files)} ARM64 ELF file(s)")
+          if errors:
+              print("\n".join(errors), file=sys.stderr)
+              raise SystemExit(1)
+          PY
+
+          if find "$PREFIX" -type f -o -type l | xargs -r grep -Il '/data/data/com.termux/files/usr' 2>/dev/null | grep -q .; then
+            echo "Fishbowl runtime contains hardcoded Termux prefix references" >&2
+            exit 1
+          fi
+          mkdir -p dist/usr
+          cp -a "$PREFIX/bin/aria2c" dist/usr/
+          cp -a "$PREFIX/lib" dist/usr/
+          tar -C dist -czf fishbowl-aria2-aarch64.tar.gz usr
+          sha256sum fishbowl-aria2-aarch64.tar.gz | tee fishbowl-aria2-aarch64.tar.gz.sha256
+          du -h fishbowl-aria2-aarch64.tar.gz
+          {
+            echo '### Build provenance'
+            echo '- Target: Android/Bionic ARM64 (aarch64)'
+            echo '- Runtime prefix: /data/data/com.fishbowl.app/files/usr'
+            echo '- Termux package-builder revision: bb71603df2f71112cd3b1cecbd63ffd59d3ca235'
+            echo '- Packages extracted from the documented Termux build-package.sh output/ directory.'
+            echo '- Every staged ELF was checked for AArch64 architecture, Termux RUNPATH leakage and unresolved non-platform DT_NEEDED libraries.'
+            echo '- Device startup and functional Arr handoff tests remain required.'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload ARM64 runtime bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: fishbowl-aria2-aarch64
+          path: |
+            fishbowl-aria2-aarch64.tar.gz
+            fishbowl-aria2-aarch64.tar.gz.sha256
+          retention-days: 30

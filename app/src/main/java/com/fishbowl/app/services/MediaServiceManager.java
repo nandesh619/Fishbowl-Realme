@@ -257,7 +257,7 @@ public class MediaServiceManager implements ServiceLifecycleContract, ServiceReg
         Log.i(TAG, "[LMKRecovery] Scheduling staggered background cold-start for persisted services: " + active);
         serviceExecutor.execute(() -> {
             try {
-                String[] startOrder = {"transmission", "prowlarr", "jackett", "radarr", "sonarr", "lidarr", "seerr", "bazarr"};
+                String[] startOrder = {"aria2", "transmission", "prowlarr", "jackett", "radarr", "sonarr", "lidarr", "seerr", "bazarr"};
                 for (String sid : startOrder) {
                     if (!active.contains(sid)) continue;
                     try {
@@ -3296,12 +3296,12 @@ public class MediaServiceManager implements ServiceLifecycleContract, ServiceReg
     /**
      * Starts all installed services in dependency order:
      * 1. Jellyfin (via JellyfinController) 2. Prowlarr 3. Radarr 4. Sonarr
-     * 5. Transmission 6. Seerr
+     * 5. aria2 / Transmission 6. Seerr
      */
     public void startAllServices() {
         serviceExecutor.execute(() -> {
             ensureForegroundServiceActive();
-            String[] startOrder = {"jellyfin", "transmission", "prowlarr", "jackett", "radarr", "sonarr", "lidarr", "seerr", "bazarr"};
+            String[] startOrder = {"jellyfin", "aria2", "transmission", "prowlarr", "jackett", "radarr", "sonarr", "lidarr", "seerr", "bazarr"};
             for (String id : startOrder) {
                 ManagedService svc = services.get(id);
                 if (svc != null && svc.isEnabled() && !svc.isBlocked() && svc.isInstalled() && !svc.isRunning()) {
@@ -3328,6 +3328,8 @@ public class MediaServiceManager implements ServiceLifecycleContract, ServiceReg
         clearPersistedActiveServices();
         serviceExecutor.execute(() -> {
             // Stop Transmission first to guarantee clean RPC session-close and resume save
+            ManagedService a2 = services.get("aria2");
+            if (a2 != null) { stopService("aria2"); try { Thread.sleep(500); } catch (InterruptedException ignored) {} }
             ManagedService tr = services.get("transmission");
             if (tr != null) {
                 stopService("transmission");
@@ -3373,7 +3375,7 @@ public class MediaServiceManager implements ServiceLifecycleContract, ServiceReg
      * Strictly does NOT stop Jellyfin core server.
      */
     public void stopCompanionServices() {
-        for (String cid : new String[]{"transmission", "prowlarr", "jackett", "radarr", "sonarr", "lidarr", "seerr", "bazarr"}) {
+        for (String cid : new String[]{"aria2", "transmission", "prowlarr", "jackett", "radarr", "sonarr", "lidarr", "seerr", "bazarr"}) {
             recordServiceActive(cid, false);
         }
         serviceExecutor.execute(() -> {
@@ -3414,7 +3416,7 @@ public class MediaServiceManager implements ServiceLifecycleContract, ServiceReg
             }
 
             // 2. Selectively restore only companion services present in targetIds
-            String[] companionOrder = {"transmission", "prowlarr", "jackett", "radarr", "sonarr", "lidarr", "seerr", "bazarr"};
+            String[] companionOrder = {"aria2", "transmission", "prowlarr", "jackett", "radarr", "sonarr", "lidarr", "seerr", "bazarr"};
             for (String id : companionOrder) {
                 if (!targetIds.contains(id)) continue;
                 ManagedService svc = services.get(id);

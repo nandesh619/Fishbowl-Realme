@@ -58,7 +58,7 @@ jobs:
           TERMUX_ARCH: aarch64
         run: |
           set -euo pipefail
-          ./scripts/run-docker.sh ./build-package.sh -f -o "$GITHUB_WORKSPACE/termux-packages/output" aria2
+          ./scripts/run-docker.sh ./build-package.sh -f aria2
           echo "Package output inventory:"
           find output -maxdepth 2 -type f -printf '%p (%s bytes)\n' | sort
 

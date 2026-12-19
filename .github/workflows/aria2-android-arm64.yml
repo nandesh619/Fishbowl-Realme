@@ -102,7 +102,7 @@ jobs:
                   continue
               try:
                   with p.open("rb") as f:
-                      if f.read(4) == b"\\x7fELF":
+                      if f.read(4) == bytes([0x7f, 0x45, 0x4c, 0x46]):
                           elf_files.append(p)
               except OSError:
                   pass

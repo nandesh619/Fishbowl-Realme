@@ -24,10 +24,13 @@ jobs:
       - name: Checkout Fishbowl
         uses: actions/checkout@v4
 
-      - name: Install host packaging tools
+      - name: Verify runner Docker and install packaging tools
         run: |
+          set -euo pipefail
+          docker --version
+          docker info
           sudo apt-get update
-          sudo apt-get install -y git docker.io dpkg-dev binutils python3
+          sudo apt-get install -y git dpkg-dev binutils python3
 
       - name: Checkout pinned Termux package build system
         run: |
@@ -75,7 +78,7 @@ jobs:
           readelf -h "$PREFIX/bin/aria2c" | tee /tmp/aria2-elf-header.txt
           grep -q 'AArch64' /tmp/aria2-elf-header.txt
           readelf -d "$PREFIX/bin/aria2c" | tee /tmp/aria2-dynamic.txt
-          if grep -E '/data/data/com\.termux|/data/data/com\.termux' /tmp/aria2-dynamic.txt; then
+          if grep -E '/data/data/com\.termux' /tmp/aria2-dynamic.txt; then
             echo "Termux runtime path leaked into Fishbowl binary" >&2
             exit 1
           fi
@@ -86,7 +89,6 @@ jobs:
           mkdir -p dist/usr
           cp -a "$PREFIX/bin/aria2c" dist/usr/
           cp -a "$PREFIX/lib" dist/usr/
-          # Preserve only the executable and runtime libraries in this first artifact.
           tar -C dist -czf fishbowl-aria2-aarch64.tar.gz usr
           sha256sum fishbowl-aria2-aarch64.tar.gz | tee fishbowl-aria2-aarch64.tar.gz.sha256
           du -h fishbowl-aria2-aarch64.tar.gz
@@ -96,7 +98,7 @@ jobs:
             echo '- Runtime prefix: /data/data/com.fishbowl.app/files/usr'
             echo '- Termux package-builder revision: bb71603df2f71112cd3b1cecbd63ffd59d3ca235'
             echo '- aria2 source version/checksum are pinned by the upstream Termux package recipe at that revision.'
-            echo '- This is a first-pass package artifact; device startup and full recursive ELF dependency validation are still required.'
+            echo '- Device startup and full recursive ELF dependency validation remain required.'
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload ARM64 runtime bundle
